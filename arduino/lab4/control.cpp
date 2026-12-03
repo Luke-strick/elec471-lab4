@@ -1,7 +1,5 @@
 #include "lab4.h"
 
-static const byte kFailText[DISPLAY_LEN] = {'B', 'R', 'K', ' ', 'F', 'A', 'I', 'L'};
-
 Checked throttle = {0, INV(0)};
 Checked brake = {0, INV(0)};
 Checked onePedal = {0, INV(0)};
@@ -16,8 +14,6 @@ volatile bool rejSeen;
 // Control task state.
 static uint32_t lastRxCycle;
 static Flasher ctrlFlasher;
-static bool displaySent;
-static uint32_t lastDisplayCycle;
 volatile uint32_t ctrlMaxUs;
 
 static void handleFrame(unsigned long id, byte len, const byte *buf, uint32_t now)
@@ -98,17 +94,6 @@ static void receiveFrames(uint32_t now)
   }
 }
 
-static void sendFailText(uint32_t now)
-{
-  byte r1 = CAN.sendMsgBuf(CAN_ID_DISPLAY, 0, 0, DISPLAY_LEN, kFailText, false);
-  byte r2 = CAN.sendMsgBuf(CAN_ID_DASH, 0, 0, DISPLAY_LEN, kFailText, false);
-  if (r1 == CAN_OK && r2 == CAN_OK)
-  {
-    displaySent = true;
-    lastDisplayCycle = now;
-  }
-}
-
 // One control cycle.
 void controlStep()
 {
@@ -164,30 +149,11 @@ void controlStep()
   }
 #endif
 
-  // The Timer3 interrupt owns the lamp once the watchdog has fired.
-  taskENTER_CRITICAL();
-  if (!(faultMask & F_WATCHDOG))
-  {
-    writeLamp(lamp);
-  }
-  taskEXIT_CRITICAL();
-
-  if (faultMask != 0 &&
-      (!displaySent || (now - lastDisplayCycle) * CONTROL_PERIOD_MS >= DISPLAY_RESEND_MS))
-  {
-    sendFailText(now);
-  }
+  lampCommand(lamp);
 
   xSemaphoreGive(xCanMutex);
 
-  // Restarting Timer3 marks the cycle complete. After the watchdog has fired it keeps
-  // running so its interrupt keeps flashing the lamp.
-  taskENTER_CRITICAL();
-  if (!(faultMask & F_WATCHDOG))
-  {
-    TCNT3 = 0;
-  }
-  taskEXIT_CRITICAL();
+  watchdogKick();
   recordMax(&ctrlMaxUs, startUs);
 }
 
@@ -201,6 +167,5 @@ void controlReset(uint32_t now)
   onePedalSlowing = 0;
   lastRxCycle = now;
   ctrlFlasher.active = false;
-  displaySent = false;
   rejSeen = false;
 }

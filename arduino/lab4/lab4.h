@@ -14,6 +14,7 @@ extern SemaphoreHandle_t xCanMutex;
 extern SemaphoreHandle_t xSerialMutex;
 extern TaskHandle_t hControl;
 extern TaskHandle_t hMonitor;
+extern TaskHandle_t hFailSafe;
 
 // Timer1 tick count.
 extern volatile uint32_t cycle;
@@ -126,10 +127,16 @@ void watchdogExpired();
 void startTimer1();
 void startTimer3();
 void watchdogReset();
+void lampCommand(bool on);
+void watchdogKick();
 
 // control.cpp
 void controlStep();
 void controlReset(uint32_t now);
+
+// failsafe.cpp
+void failSafeStep();
+void failSafeReset();
 
 // monitor.cpp
 void monitorStep();

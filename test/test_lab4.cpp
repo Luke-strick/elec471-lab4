@@ -9,6 +9,7 @@
 #include "../arduino/lab4/lab4.ino"
 #include "../arduino/lab4/hw_timers.cpp"
 #include "../arduino/lab4/control.cpp"
+#include "../arduino/lab4/failsafe.cpp"
 #include "../arduino/lab4/monitor.cpp"
 #include "../arduino/lab4/logger.cpp"
 #include "../arduino/lab4/test_replay.cpp"
@@ -71,6 +72,7 @@ static void resetAll()
   injectSel = 0;
   hControl = nullptr;
   hMonitor = nullptr;
+  hFailSafe = nullptr;
 
   memset(fakePin, 0, sizeof fakePin);
   for (int i = 0; i < PIN_COUNT; i++) fakePinOverride[i] = -1;
@@ -88,6 +90,7 @@ static void resetAll()
   fakeNotified.clear();
   fakeMutexTakes = 0;
   fakeMutexGives = 0;
+  fakeMutexTakeFails = false;
   fakeCanRx.clear();
   fakeCanTx.clear();
   fakeCanSendResult = CAN_OK;
@@ -118,11 +121,13 @@ static void advanceTimer3(uint32_t ms)
   TCNT3 = count;
 }
 
-// One 10 ms cycle: interrupt body, control task, monitor task, then Timer3 counts the period.
+// One 10 ms cycle: interrupt body, control task, fail-safe task, monitor task, then Timer3
+// counts the period.
 static void step()
 {
   timerTick();
   controlStep();
+  failSafeStep();
   monitorStep();
   advanceTimer3(10);
 }
@@ -599,6 +604,9 @@ static void test_monitor_flash_stuck_pin()
 static void test_watchdog_timer_setup()
 {
   resetAll();
+  hControl = (TaskHandle_t)1;
+  hFailSafe = (TaskHandle_t)2;
+  hMonitor = (TaskHandle_t)3;
   TCCR3A = TCCR3B = TIMSK3 = TIFR3 = 0;
   OCR3A = 0;
   TCNT3 = 1234;
@@ -607,7 +615,7 @@ static void test_watchdog_timer_setup()
     TaskControl(nullptr);
   } catch (const FakeTaskExit &) {
   }
-  CHECK(fakeNotified.size() == 1 && fakeNotified[0] == hMonitor);
+  CHECK(fakeNotified.size() == 2 && fakeNotified[0] == hFailSafe && fakeNotified[1] == hMonitor);
   CHECK_EQ(TIFR3, _BV(OCF3A));
   CHECK_EQ(TCCR3A, 0);
   CHECK_EQ(TCCR3B, _BV(WGM32) | _BV(CS31) | _BV(CS30));
@@ -717,6 +725,9 @@ static void test_watchdog_isr_vector()
 static void test_isr_glue_and_timer_setup()
 {
   resetAll();
+  hControl = (TaskHandle_t)1;
+  hFailSafe = (TaskHandle_t)2;
+  hMonitor = (TaskHandle_t)3;
   isr_TIMER1_COMPA_vect();
   CHECK_EQ(cycle, 1);
   CHECK_EQ(fakeNotifies, 1);
@@ -801,6 +812,61 @@ static void test_display_retry_on_send_failure()
   CHECK_EQ(sentCount(ID_DISPLAY), 4);
 }
 
+static void test_failsafe_sends_with_control_dead()
+{
+  resetAll();
+  runIn(5, 0, 0, 0);
+  CHECK_EQ((long)fakeCanTx.size(), 0);
+  push512(0, 0, 0);
+  controlStep();
+  for (int ms = 1; ms < WATCHDOG_LIMIT_MS; ms++) {
+    advanceTimer3(1);
+    failSafeStep();
+    CHECK_EQ(faultMask, 0);
+  }
+  CHECK_EQ((long)fakeCanTx.size(), 0);
+  advanceTimer3(1);
+  CHECK_EQ(faultMask, F_WATCHDOG);
+  failSafeStep();
+  CHECK_EQ(sentCount(ID_DISPLAY), 1);
+  CHECK_EQ(sentCount(ID_DASH), 1);
+  for (const FakeFrame &f : fakeCanTx) CHECK(isFailText(f));
+  CHECK_EQ((long)fakeCanTx.size(), 2);
+  CHECK_EQ(fakeMutexTakes, fakeMutexGives);
+}
+
+static void test_failsafe_skips_when_bus_held()
+{
+  resetAll();
+  runIn(3, 0, 0, 0);
+  setFault(F_TIMEOUT);
+  fakeMutexTakeFails = true;
+  failSafeStep();
+  failSafeStep();
+  CHECK_EQ((long)fakeCanTx.size(), 0);
+  CHECK(!displaySent);
+  CHECK_EQ(fakeMutexTakes, fakeMutexGives);
+  fakeMutexTakeFails = false;
+  failSafeStep();
+  CHECK_EQ(sentCount(ID_DISPLAY), 1);
+  CHECK_EQ(sentCount(ID_DASH), 1);
+  CHECK(displaySent);
+  CHECK_EQ(fakeMutexTakes, fakeMutexGives);
+}
+
+static void test_failsafe_silent_without_fault()
+{
+  resetAll();
+  runIn(50, 0, 0, 0);
+  fakeMutexTakes = 0;
+  fakeMutexGives = 0;
+  for (int i = 0; i < 20; i++) failSafeStep();
+  CHECK_EQ(fakeMutexTakes, 0);
+  CHECK_EQ(fakeMutexGives, 0);
+  CHECK_EQ((long)fakeCanTx.size(), 0);
+  CHECK(!displaySent);
+}
+
 static void test_mutex_balanced()
 {
   resetAll();
@@ -832,16 +898,19 @@ static void test_setup_configuration()
   const unsigned long want[] = {0x512, 0x513, 0x514, 0x512, 0x513, 0x514};
   for (int i = 0; i < 6; i++) CHECK_EQ(fakeFilt[i], want[i]);
   CHECK_EQ(fakeMode, MODE_NORMAL);
-  CHECK_EQ((long)fakeTasks.size(), 3);
-  if (fakeTasks.size() == 3) {
-    CHECK(strcmp(fakeTasks[0].name, "Control") == 0 && fakeTasks[0].prio == 3);
-    CHECK(strcmp(fakeTasks[1].name, "Monitor") == 0 && fakeTasks[1].prio == 2);
-    CHECK(strcmp(fakeTasks[2].name, "Logger") == 0 && fakeTasks[2].prio == 1);
+  CHECK_EQ((long)fakeTasks.size(), 4);
+  if (fakeTasks.size() == 4) {
+    CHECK(strcmp(fakeTasks[0].name, "Control") == 0 && fakeTasks[0].prio == 2 && fakeTasks[0].stack == 256);
+    CHECK(strcmp(fakeTasks[1].name, "Monitor") == 0 && fakeTasks[1].prio == 1 && fakeTasks[1].stack == 160);
+    CHECK(strcmp(fakeTasks[2].name, "Logger") == 0 && fakeTasks[2].prio == 0 && fakeTasks[2].stack == 192);
+    CHECK(strcmp(fakeTasks[3].name, "FailSafe") == 0 && fakeTasks[3].prio == 3 && fakeTasks[3].stack == 160);
+    CHECK(fakeTasks[3].prio > fakeTasks[0].prio);
     CHECK(fakeTasks[0].prio > fakeTasks[1].prio);
-    printf("      stacks (bytes): Control %u, Monitor %u, Logger %u\n",
-           fakeTasks[0].stack, fakeTasks[1].stack, fakeTasks[2].stack);
+    CHECK(fakeTasks[1].prio > fakeTasks[2].prio);
+    printf("      stacks (bytes): Control %u, Monitor %u, Logger %u, FailSafe %u\n",
+           fakeTasks[0].stack, fakeTasks[1].stack, fakeTasks[2].stack, fakeTasks[3].stack);
   }
-  CHECK(hControl != nullptr && hMonitor != nullptr);
+  CHECK(hControl != nullptr && hMonitor != nullptr && hFailSafe != nullptr);
   CHECK_EQ(lampOut(), 0);
 }
 
@@ -1042,6 +1111,9 @@ static const TestEntry kHostTests[] = {
   T(test_display_from_monitor_fault_within_two_cycles, "SYSR12"),
   T(test_display_resend_period, "SYSR12"),
   T(test_display_retry_on_send_failure, "SYSR12"),
+  T(test_failsafe_sends_with_control_dead, "SYSR12/SYSR9"),
+  T(test_failsafe_skips_when_bus_held, "SYSR12"),
+  T(test_failsafe_silent_without_fault, "SYSR12"),
   T(test_mutex_balanced, "design"),
   T(test_exec_time_recorded, "design"),
   T(test_setup_configuration, "design"),

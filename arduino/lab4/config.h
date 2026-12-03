@@ -34,6 +34,8 @@
 #define MISMATCH_LIMIT_MS 30
 #define WATCHDOG_LIMIT_MS 20
 #define DISPLAY_RESEND_MS 1000
+#define FAILSAFE_POLL_TICKS 1       // fail-safe task wake-up period when Control does not release it
+#define FAILSAFE_MUTEX_WAIT_TICKS 1 // longest wait for the CAN bus before skipping a send
 #define LOG_PERIOD_MS 250
 #define HANG_MS 100
 #define TEST_HOLD_MS 1000

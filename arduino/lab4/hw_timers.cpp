@@ -11,7 +11,7 @@ void timerTick()
   cycle++;
 }
 
-// Wakes only the control task, which releases the monitor. Arduino_FreeRTOS's
+// Wakes only the control task, which releases the fail-safe and monitor tasks. Arduino_FreeRTOS's
 // xTaskResumeAll, built with configUSE_MINI_LIST_ITEM under strict aliasing, mishandles
 // more than one task in xPendingReadyList and hangs with interrupts disabled.
 ISR(TIMER1_COMPA_vect)
@@ -66,4 +66,28 @@ void watchdogReset()
 {
   TCNT3 = 0;
   isrFlasher.active = false;
+}
+
+// Writes the lamp unless the Timer3 interrupt owns it. The check and the write share one
+// critical section, so the task and the interrupt never both drive the pin.
+void lampCommand(bool on)
+{
+  taskENTER_CRITICAL();
+  if (!(faultMask & F_WATCHDOG))
+  {
+    writeLamp(on);
+  }
+  taskEXIT_CRITICAL();
+}
+
+// Restarting Timer3 marks the cycle complete. After the watchdog has fired it keeps
+// running so its interrupt keeps flashing the lamp.
+void watchdogKick()
+{
+  taskENTER_CRITICAL();
+  if (!(faultMask & F_WATCHDOG))
+  {
+    TCNT3 = 0;
+  }
+  taskEXIT_CRITICAL();
 }

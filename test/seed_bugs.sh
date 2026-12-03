@@ -12,7 +12,7 @@ MUTATIONS=(
   "complement check removed|control.cpp|s/setFault(F_COMPLEMENT);/(void)0;/"
   "flash toggle count off by one|lab4.h|s/++f.count >= halfPeriod/++f.count > halfPeriod/"
   "rx timeout > becomes >=|control.cpp|s/> RX_TIMEOUT_MS)/>= RX_TIMEOUT_MS)/"
-  "control task kicks Timer3 after the watchdog fired|control.cpp|:a;N;\$!ba;s/if (!(faultMask \& F_WATCHDOG))\n  {\n    TCNT3 = 0;/if (1)\n  {\n    TCNT3 = 0;/"
+  "control task kicks Timer3 after the watchdog fired|hw_timers.cpp|:a;N;\$!ba;s/if (!(faultMask \& F_WATCHDOG))\n  {\n    TCNT3 = 0;/if (1)\n  {\n    TCNT3 = 0;/"
   "monitor mismatch limit > becomes >=|monitor.cpp|s/monMismatch \* CONTROL_PERIOD_MS > MISMATCH_LIMIT_MS/monMismatch * CONTROL_PERIOD_MS >= MISMATCH_LIMIT_MS/"
   "flashing starts with lamp off|lab4.h|s/^    f.lamp = true;/    f.lamp = false;/"
   "fault latch cleared by a valid frame|control.cpp|:a;N;\$!ba;s/\n    if (valid)\n    {\n/\n    if (valid)\n    {\n      faultMask = 0;\n/"

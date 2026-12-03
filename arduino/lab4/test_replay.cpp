@@ -10,6 +10,7 @@ void resetControllerForTest()
   uint32_t now = cycle;
   faultMask = 0;
   controlReset(now);
+  failSafeReset();
   monitorReset(now);
   watchdogReset();
   logReset();

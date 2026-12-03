@@ -1,15 +1,19 @@
 /*
  * ELEC 471 Lab 4: brake-light controller.
  *
- * A Timer1 compare interrupt releases the control task every CONTROL_PERIOD_MS,
- * and the control task releases the monitor task after each cycle. Timer3 is an independent watchdog countdown that the
- * control task restarts on every completed cycle; if it expires, its interrupt
- * flags F_WATCHDOG and drives the lamp itself.
+ * A Timer1 compare interrupt releases the control task every CONTROL_PERIOD_MS.
+ * After each cycle the control task releases the fail-safe task and then the monitor
+ * task; the fail-safe task also wakes by itself every FAILSAFE_POLL_TICKS, so it runs
+ * when Control or Timer1 has stopped. The fail-safe task sends the failure text.
+ * Timer3 is an independent watchdog countdown that the control task restarts on every
+ * completed cycle; if it expires, its interrupt flags F_WATCHDOG and drives the lamp
+ * itself.
  *
  * config.h        build switches and constants
  * lab4.h          shared state, prototypes and small inline helpers
  * hw_timers.cpp   Timer1 tick and Timer3 watchdog
- * control.cpp     CAN receive, input validation, lamp and failure text
+ * control.cpp     CAN receive, input validation and lamp command
+ * failsafe.cpp    failure text on the CAN bus
  * monitor.cpp     independent lamp check from the complement copies
  * logger.cpp      serial log rows and fault injection commands
  * test_replay.cpp loopback replay of CAN_data.h (TEST_MODE)
@@ -23,6 +27,7 @@ SemaphoreHandle_t xCanMutex;
 SemaphoreHandle_t xSerialMutex;
 TaskHandle_t hControl;
 TaskHandle_t hMonitor;
+TaskHandle_t hFailSafe;
 
 volatile uint8_t faultMask;
 
@@ -39,7 +44,19 @@ void TaskControl(void *pvParameters)
   {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     controlStep();
+    xTaskNotifyGive(hFailSafe);
     xTaskNotifyGive(hMonitor);
+  }
+}
+
+void TaskFailSafe(void *pvParameters)
+{
+  (void)pvParameters;
+
+  for (;;)
+  {
+    ulTaskNotifyTake(pdTRUE, FAILSAFE_POLL_TICKS);
+    failSafeStep();
   }
 }
 
@@ -113,11 +130,14 @@ void setup()
   xCanMutex = xSemaphoreCreateMutex();
   xSerialMutex = xSemaphoreCreateMutex();
 
-  xTaskCreate(TaskControl, "Control", 256, NULL, 3, &hControl);
-  xTaskCreate(TaskMonitor, "Monitor", 160, NULL, 2, &hMonitor);
-  xTaskCreate(TaskLogger, "Logger", 192, NULL, 1, NULL);
+  // Priorities: FailSafe above Control above Monitor above Logger. The Logger can busy-wait
+  // in Serial.print and must never delay the Monitor.
+  xTaskCreate(TaskControl, "Control", 256, NULL, 2, &hControl);
+  xTaskCreate(TaskMonitor, "Monitor", 160, NULL, 1, &hMonitor);
+  xTaskCreate(TaskLogger, "Logger", 192, NULL, 0, NULL);
+  xTaskCreate(TaskFailSafe, "FailSafe", 160, NULL, 3, &hFailSafe);
 #if TEST_MODE
-  xTaskCreate(TaskTestTx, "TestTx", 256, NULL, 1, NULL);
+  xTaskCreate(TaskTestTx, "TestTx", 256, NULL, 0, NULL);
 #endif
 }
 
