@@ -1,0 +1,52 @@
+{
+  "version": "2.0.0",
+  "options": {
+    "env": {
+      "FQBN": "arduino:avr:mega",
+      "SKETCH": "${workspaceFolder}/arduino/lab4",
+      "BUILD": "${workspaceFolder}/build"
+    }
+  },
+  "tasks": [
+    {
+      "label": "Arduino: Build",
+      "type": "shell",
+      "command": "arduino-cli compile -b \"$FQBN\" --build-path \"$BUILD\" --warnings default \"$SKETCH\"",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Arduino: Upload",
+      "type": "shell",
+      "command": "pkill -f 'arduino-cli monitor' || true; PORT=$(arduino-cli board list | awk -v f=\"$FQBN\" '$0 ~ f {print $1; exit}'); [ -n \"$PORT\" ] || { echo 'No Mega found - is it plugged in?'; exit 1; }; echo \"Uploading to $PORT\"; arduino-cli upload -b \"$FQBN\" -p \"$PORT\" --input-dir \"$BUILD\" \"$SKETCH\"",
+      "dependsOn": "Arduino: Build",
+      "problemMatcher": []
+    },
+    {
+      "label": "Arduino: Serial Monitor",
+      "type": "shell",
+      "command": "PORT=$(arduino-cli board list | awk -v f=\"$FQBN\" '$0 ~ f {print $1; exit}'); [ -n \"$PORT\" ] || { echo 'No Mega found - is it plugged in?'; exit 1; }; arduino-cli monitor -p \"$PORT\" -c baudrate=9600",
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "focus": true }
+    },
+    {
+      "label": "Arduino: Upload + Monitor",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Arduino: Upload", "Arduino: Serial Monitor"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Host: Run tests",
+      "type": "shell",
+      "command": "\"${workspaceFolder}/test/run_tests.sh\"",
+      "group": "test",
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Host: Fault seeding",
+      "type": "shell",
+      "command": "\"${workspaceFolder}/test/seed_bugs.sh\"",
+      "problemMatcher": []
+    }
+  ]
+}

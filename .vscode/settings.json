@@ -1,0 +1,4 @@
+{
+  "files.associations": { "*.ino": "cpp" },
+  "files.exclude": { "build": true, "test/.build": true }
+}
